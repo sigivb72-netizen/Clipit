@@ -19,18 +19,29 @@ android {
         versionName = "1.0.0"
     }
 
-    // Python, QuickJS and ffmpeg ship as native libraries, so one APK per
-    // CPU type keeps each download to a third of the universal size.
+    // Disabled ABI splits so a universal app-debug.apk is produced at the standard output path.
     splits {
         abi {
-            isEnable = true
+            isEnable = false
             reset()
             include("arm64-v8a", "armeabi-v7a", "x86_64")
             isUniversalApk = false
         }
     }
 
+    signingConfigs {
+        create("debugConfig") {
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debugConfig")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
