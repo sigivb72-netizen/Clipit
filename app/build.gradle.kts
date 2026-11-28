@@ -15,8 +15,8 @@ android {
         applicationId = "app.clipit"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     // Disabled ABI splits so a universal app-debug.apk is produced at the standard output path.
@@ -58,6 +58,10 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
 
     packaging {
         // The bundled interpreter and ffmpeg are executed from the native
@@ -133,4 +137,34 @@ dependencies {
     // Bundles Python, yt-dlp, QuickJS (needed for YouTube) and ffmpeg.
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core-ktx:1.6.1")
+    testImplementation(platform("androidx.compose:compose-bom:2025.04.01"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+abstract class CopyApkTask : DefaultTask() {
+    @get:InputFile
+    abstract val inputApk: RegularFileProperty
+
+    @get:OutputFile
+    abstract val outputApk: RegularFileProperty
+
+    @TaskAction
+    fun copyApk() {
+        inputApk.get().asFile.copyTo(outputApk.get().asFile, overwrite = true)
+    }
+}
+
+val copyDebugApkToRoot = tasks.register<CopyApkTask>("copyDebugApkToRoot") {
+    dependsOn("packageDebug")
+    inputApk.set(layout.buildDirectory.file("outputs/apk/debug/app-debug.apk"))
+    outputApk.set(rootProject.layout.projectDirectory.file("ClipIt-debug.apk"))
+}
+
+tasks.matching { it.name == "assembleDebug" }.configureEach {
+    finalizedBy(copyDebugApkToRoot)
 }

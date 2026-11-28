@@ -159,14 +159,83 @@ object Sites {
 
     // ── username/password logins, keyed by gallery-dl site name ──
 
-    fun credentials(context: Context): JSONObject =
-        runCatching { JSONObject(prefs(context).getString("credentials", "{}")!!) }.getOrDefault(JSONObject())
+    private const val KEY_ALIAS = "clipit_creds_key"
+    private const val ENC_PREFIX = "enc:v1:"
 
+    private fun getOrCreateKey(): javax.crypto.SecretKey? = runCatching {
+        val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(KEY_ALIAS, null) as? javax.crypto.SecretKey) ?: run {
+            val spec = android.security.keystore.KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or
+                    android.security.keystore.KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+            javax.crypto.KeyGenerator.getInstance(
+                android.security.keystore.KeyProperties.KEY_ALGORITHM_AES,
+                "AndroidKeyStore",
+            ).run {
+                init(spec)
+                generateKey()
+            }
+        }
+    }.getOrNull()
+
+    private fun encryptCredentials(plain: String): String {
+        val key = getOrCreateKey() ?: return plain
+        return runCatching {
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
+            val ciphertext = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+            val combined = ByteArray(1 + iv.size + ciphertext.size).apply {
+                this[0] = iv.size.toByte()
+                System.arraycopy(iv, 0, this, 1, iv.size)
+                System.arraycopy(ciphertext, 0, this, 1 + iv.size, ciphertext.size)
+            }
+            ENC_PREFIX + android.util.Base64.encodeToString(combined, android.util.Base64.NO_WRAP)
+        }.getOrDefault(plain)
+    }
+
+    private fun decryptCredentials(stored: String): String {
+        if (!stored.startsWith(ENC_PREFIX)) return stored
+        val key = getOrCreateKey() ?: return "{}"
+        return runCatching {
+            val raw = android.util.Base64.decode(stored.removePrefix(ENC_PREFIX), android.util.Base64.NO_WRAP)
+            val ivLen = raw[0].toInt() and 0xFF
+            val iv = raw.copyOfRange(1, 1 + ivLen)
+            val ciphertext = raw.copyOfRange(1 + ivLen, raw.size)
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+        }.getOrDefault("{}")
+    }
+
+    @Synchronized
+    fun credentials(context: Context): JSONObject {
+        val raw = prefs(context).getString("credentials", "{}") ?: "{}"
+        val decrypted = decryptCredentials(raw)
+        val obj = runCatching { JSONObject(decrypted) }.getOrDefault(JSONObject())
+        // Migrate legacy plaintext credentials to encrypted storage on first read.
+        if (!raw.startsWith(ENC_PREFIX) && obj.length() > 0) {
+            val encrypted = encryptCredentials(obj.toString())
+            if (encrypted.startsWith(ENC_PREFIX)) {
+                prefs(context).edit().putString("credentials", encrypted).apply()
+            }
+        }
+        return obj
+    }
+
+    @Synchronized
     fun setCredentials(context: Context, site: String, username: String?, password: String?) {
         val all = credentials(context)
         if (username.isNullOrBlank()) all.remove(site)
         else all.put(site, JSONObject().put("username", username).put("password", password ?: ""))
-        prefs(context).edit().putString("credentials", all.toString()).apply()
+        val stored = if (all.length() == 0) "{}" else encryptCredentials(all.toString())
+        prefs(context).edit().putString("credentials", stored).apply()
     }
 
     /** Sites whose last download was refused for lack of a (valid) login. */

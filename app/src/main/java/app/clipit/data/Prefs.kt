@@ -12,7 +12,8 @@ object Prefs {
     val changes: StateFlow<Int> = tick
 
     const val DEFAULT_QUALITY = 720
-    val QUALITIES = listOf(0, 2160, 1440, 1080, 720, 480, 360)
+    const val QUALITY_AUDIO = -1
+    val QUALITIES = listOf(0, 2160, 1440, 1080, 720, 480, 360, QUALITY_AUDIO)
 
     fun init(context: Context) {
         sp = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -28,7 +29,7 @@ object Prefs {
         get() = sp.getBoolean("watching", false)
         set(v) = put { putBoolean("watching", v) }
 
-    /** Maximum video resolution; 0 means best available. */
+    /** Maximum video resolution; 0 means best available, -1 means audio only. */
     var quality: Int
         get() = sp.getInt("quality", DEFAULT_QUALITY)
         set(v) = put { putInt("quality", v) }
@@ -68,5 +69,9 @@ object Prefs {
         get() = sp.getBoolean("asked_notifications", false)
         set(v) = put { putBoolean("asked_notifications", v) }
 
-    fun qualityLabel(q: Int) = if (q == 0) "Best available" else "${q}p"
+    fun qualityLabel(q: Int) = when {
+        q < 0 -> "Audio only"
+        q == 0 -> "Best available"
+        else -> "${q}p"
+    }
 }

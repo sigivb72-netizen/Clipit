@@ -5,4 +5,27 @@
     <string name="tile_grab">Grab copied link</string>
     <string name="accessibility_label">Clip It instant grab</string>
     <string name="accessibility_description">Lets Clip It notice when you copy a link in another app so the download can start by itself. Clip It only looks for the moment something is copied; it does not read or store what is on your screen.</string>
+
+    <string name="tab_downloads">Downloads</string>
+    <string name="tab_accounts">Accounts</string>
+    <string name="tab_settings">Settings</string>
+    <string name="watch_on">On</string>
+    <string name="watch_off">Off</string>
+    <string name="watch_toggle_desc">Toggle link watching</string>
+
+    <string name="action_add_link">Add link</string>
+    <string name="action_clear_finished">Clear finished</string>
+    <string name="action_retry_failed">Retry failed</string>
+    <string name="action_download">Download</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_clear">Clear</string>
+    <string name="search_downloads_placeholder">Search links, titles, or uploaders</string>
+    <string name="filter_all">All</string>
+    <string name="filter_active">Active</string>
+    <string name="filter_done">Done</string>
+    <string name="filter_failed">Failed</string>
+    <string name="empty_downloads_title">Nothing downloaded yet</string>
+    <string name="empty_downloads_body">Switch Clip It on, then copy a link to a video or post. You can also share a link to Clip It from any app, or paste one or more links with Add link.</string>
+    <string name="empty_filter_title">No matching downloads</string>
+    <string name="empty_filter_body">Try clearing your search or switching the status filter.</string>
 </resources>

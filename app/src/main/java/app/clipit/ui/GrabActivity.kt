@@ -3,6 +3,8 @@ package app.clipit.ui
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import app.clipit.service.Links
 
@@ -13,11 +15,17 @@ import app.clipit.service.Links
  */
 class GrabActivity : Activity() {
     private var handled = false
+    private val handler = Handler(Looper.getMainLooper())
+    private val timeout = Runnable {
+        if (!handled) finishWith(Links.clipboardText(this))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (intent?.action == Intent.ACTION_SEND) {
             finishWith(intent.getCharSequenceExtra(Intent.EXTRA_TEXT))
+        } else {
+            handler.postDelayed(timeout, 1500)
         }
     }
 
@@ -26,8 +34,14 @@ class GrabActivity : Activity() {
         if (hasFocus && !handled) finishWith(Links.clipboardText(this))
     }
 
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
     private fun finishWith(text: CharSequence?) {
         handled = true
+        handler.removeCallbacksAndMessages(null)
         // Launched by the copy detector: stay silent unless something starts.
         val auto = intent?.action == ACTION_AUTO
         val message = when (Links.handle(this, text, auto)) {

@@ -6,12 +6,15 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -33,8 +36,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -77,84 +82,90 @@ fun AccountsScreen(resumes: Int) {
         }
     }
 
-    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-        item {
-            Text(
-                "Some sites only show videos to logged-in users. Log in once and Clip It hands the " +
-                    "session to the downloader. Logins are stored on this device only.",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            )
-        }
-        items(sites, key = { it.site.id }) { state ->
-            val site = state.site
-            ListItem(
-                headlineContent = { Text(site.name) },
-                supportingContent = {
-                    Text(
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            contentPadding = PaddingValues(bottom = 24.dp),
+            modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(),
+        ) {
+            item {
+                Text(
+                    "Some sites only show videos to logged-in users. Log in once and Clip It hands the " +
+                        "session to the downloader. Logins are stored on this device only.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
+            items(sites, key = { it.site.id }) { state ->
+                val site = state.site
+                ListItem(
+                    headlineContent = { Text(site.name) },
+                    supportingContent = {
+                        Text(
+                            when {
+                                state.stale && state.loggedIn -> "Login expired or was rejected. Log in again."
+                                state.stale -> "A recent download needed this login."
+                                state.loggedIn -> "Ready"
+                                else -> site.note ?: "Not logged in"
+                            },
+                            color = when {
+                                state.stale -> MaterialTheme.colorScheme.error
+                                state.loggedIn -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    },
+                    trailingContent = {
                         when {
-                            state.stale && state.loggedIn -> "Login expired or was rejected. Log in again."
-                            state.stale -> "A recent download needed this login."
-                            state.loggedIn -> "Ready"
-                            else -> site.note ?: "Not logged in"
-                        },
-                        color = when {
-                            state.stale -> MaterialTheme.colorScheme.error
-                            state.loggedIn -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                },
-                trailingContent = {
-                    when {
-                        state.stale -> Icon(Icons.Default.Warning, "Needs attention", tint = MaterialTheme.colorScheme.error)
-                        state.loggedIn -> Icon(Icons.Default.CheckCircle, "Ready", tint = MaterialTheme.colorScheme.primary)
-                        else -> Text("Log in", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-                    }
-                },
-                modifier = Modifier.clickable {
-                    if (state.loggedIn) manage = site else login(context, site)
-                },
-            )
-        }
-        item {
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            ListItem(
-                headlineContent = { Text("Other site…") },
-                supportingContent = { Text("Log in to any site by its address") },
-                leadingContent = { Icon(Icons.Default.Add, null) },
-                modifier = Modifier.clickable { addingSite = true },
-            )
-            ListItem(
-                headlineContent = { Text("Import cookies.txt") },
-                supportingContent = {
-                    Text(if (imported) "Imported cookies in use. Tap to add more." else "Use a cookies file exported from a browser")
-                },
-                leadingContent = { Icon(Icons.Default.Add, null) },
-                trailingContent = if (imported) {
-                    {
-                        TextButton(onClick = { CookieStore.logout(context, null, CookieStore.IMPORTED); edits++ }) {
-                            Text("Remove")
+                            state.stale -> Icon(Icons.Default.Warning, "Needs attention", tint = MaterialTheme.colorScheme.error)
+                            state.loggedIn -> Icon(Icons.Default.CheckCircle, "Ready", tint = MaterialTheme.colorScheme.primary)
+                            else -> Text("Log in", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                         }
-                    }
-                } else null,
-                modifier = Modifier.clickable { pickCookies.launch(arrayOf("text/*", "application/octet-stream")) },
-            )
-            ListItem(
-                headlineContent = { Text("Username and password…") },
-                supportingContent = { Text("For sites gallery-dl signs in to directly, such as Bluesky") },
-                leadingContent = { Icon(Icons.Default.Add, null) },
-                modifier = Modifier.clickable { addingPassword = true },
-            )
-        }
-        items(credentials, key = { "cred-" + it.first }) { (site, username) ->
-            ListItem(
-                headlineContent = { Text(site) },
-                supportingContent = { Text("Signs in as $username") },
-                trailingContent = {
-                    TextButton(onClick = { Sites.setCredentials(context, site, null, null); edits++ }) { Text("Remove") }
-                },
-            )
+                    },
+                    modifier = Modifier.clickable {
+                        if (state.loggedIn) manage = site else login(context, site)
+                    },
+                )
+            }
+            item {
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                ListItem(
+                    headlineContent = { Text("Other site…") },
+                    supportingContent = { Text("Log in to any site by its address") },
+                    leadingContent = { Icon(Icons.Default.Add, null) },
+                    modifier = Modifier.clickable { addingSite = true }.testTag("accounts_other_site"),
+                )
+                ListItem(
+                    headlineContent = { Text("Import cookies.txt") },
+                    supportingContent = {
+                        Text(if (imported) "Imported cookies in use. Tap to add more." else "Use a cookies file exported from a browser")
+                    },
+                    leadingContent = { Icon(Icons.Default.Add, null) },
+                    trailingContent = if (imported) {
+                        {
+                            TextButton(onClick = { CookieStore.logout(context, null, CookieStore.IMPORTED); edits++ }) {
+                                Text("Remove")
+                            }
+                        }
+                    } else null,
+                    modifier = Modifier.clickable { pickCookies.launch(arrayOf("text/*", "application/octet-stream")) }
+                        .testTag("accounts_import_cookies"),
+                )
+                ListItem(
+                    headlineContent = { Text("Username and password…") },
+                    supportingContent = { Text("For sites gallery-dl signs in to directly, such as Bluesky") },
+                    leadingContent = { Icon(Icons.Default.Add, null) },
+                    modifier = Modifier.clickable { addingPassword = true }.testTag("accounts_add_credentials"),
+                )
+            }
+            items(credentials, key = { "cred-" + it.first }) { (site, username) ->
+                ListItem(
+                    headlineContent = { Text(site) },
+                    supportingContent = { Text("Signs in as $username") },
+                    trailingContent = {
+                        TextButton(onClick = { Sites.setCredentials(context, site, null, null); edits++ }) { Text("Remove") }
+                    },
+                )
+            }
         }
     }
 

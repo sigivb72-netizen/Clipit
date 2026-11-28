@@ -15,6 +15,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -41,13 +43,16 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -74,7 +79,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,46 +103,144 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 
+private enum class DownloadFilter { ALL, ACTIVE, DONE, FAILED }
+
 @Composable
 fun DownloadsScreen(snackbar: SnackbarHostState, onOpenAccounts: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val items by Repo.items.collectAsState()
     val progress by Repo.progress.collectAsState()
+    val waitingForWifi by Downloader.waitingForWifi.collectAsState()
     var menuFor by remember { mutableStateOf<Long?>(null) }
     var detailsFor by remember { mutableStateOf<Long?>(null) }
     var adding by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf(DownloadFilter.ALL) }
+
+    val filteredItems = remember(items, query, filter) {
+        val needle = query.trim().lowercase()
+        items.filter { item ->
+            val matchesFilter = when (filter) {
+                DownloadFilter.ALL -> true
+                DownloadFilter.ACTIVE -> item.active
+                DownloadFilter.DONE -> item.status == Status.DONE
+                DownloadFilter.FAILED -> item.status == Status.FAILED
+            }
+            val matchesQuery = needle.isEmpty() ||
+                item.displayTitle.lowercase().contains(needle) ||
+                item.url.lowercase().contains(needle) ||
+                (item.uploader?.lowercase()?.contains(needle) == true) ||
+                (item.site?.lowercase()?.contains(needle) == true)
+            matchesFilter && matchesQuery
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         if (items.isEmpty()) {
-            EmptyState()
+            EmptyState(
+                title = stringResource(R.string.empty_downloads_title),
+                body = stringResource(R.string.empty_downloads_body),
+            )
         } else {
-            LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
-                if (items.any { !it.active }) {
-                    item(key = "header") {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { confirmClear = true }) { Text("Clear finished") }
+            Column(Modifier.widthIn(max = 720.dp).fillMaxSize().align(Alignment.TopCenter)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text(stringResource(R.string.search_downloads_placeholder)) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = if (query.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Default.Clear, contentDescription = "Clear search")
+                            }
+                        }
+                    } else null,
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .testTag("search_downloads_input"),
+                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val chips = listOf(
+                        DownloadFilter.ALL to R.string.filter_all,
+                        DownloadFilter.ACTIVE to R.string.filter_active,
+                        DownloadFilter.DONE to R.string.filter_done,
+                        DownloadFilter.FAILED to R.string.filter_failed,
+                    )
+                    chips.forEach { (value, labelRes) ->
+                        FilterChip(
+                            selected = filter == value,
+                            onClick = { filter = value },
+                            label = { Text(stringResource(labelRes)) },
+                            modifier = Modifier.testTag("filter_${value.name.lowercase()}"),
+                        )
+                    }
+                }
+                if (items.any { it.status == Status.FAILED } || items.any { !it.active }) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        if (items.any { it.status == Status.FAILED }) {
+                            TextButton(
+                                onClick = {
+                                    val count = Downloader.retryAllFailed(context)
+                                    if (count > 0) {
+                                        scope.launch { snackbar.showSnackbar("Retrying $count failed download(s)") }
+                                    }
+                                },
+                                modifier = Modifier.testTag("retry_failed_button"),
+                            ) { Text(stringResource(R.string.action_retry_failed)) }
+                        }
+                        if (items.any { !it.active }) {
+                            TextButton(
+                                onClick = { confirmClear = true },
+                                modifier = Modifier.testTag("clear_finished_button"),
+                            ) { Text(stringResource(R.string.action_clear_finished)) }
                         }
                     }
                 }
-                items(items, key = { it.id }) { item ->
-                    DownloadRow(
-                        item = item,
-                        progress = progress[item.id],
-                        onClick = {
-                            if (item.status == Status.DONE) openFile(context, item.primaryFile)
-                            else menuFor = item.id
-                        },
-                        onLongClick = { menuFor = item.id },
+                if (filteredItems.isEmpty()) {
+                    EmptyState(
+                        title = stringResource(R.string.empty_filter_title),
+                        body = stringResource(R.string.empty_filter_body),
                     )
+                } else {
+                    LazyColumn(contentPadding = PaddingValues(bottom = 96.dp), modifier = Modifier.weight(1f)) {
+                        items(filteredItems, key = { it.id }) { item ->
+                            DownloadRow(
+                                item = item,
+                                progress = progress[item.id],
+                                waitingForWifi = waitingForWifi,
+                                onClick = {
+                                    if (item.status == Status.DONE) openFile(context, item.primaryFile)
+                                    else menuFor = item.id
+                                },
+                                onLongClick = { menuFor = item.id },
+                            )
+                        }
+                    }
                 }
             }
         }
         ExtendedFloatingActionButton(
             onClick = { adding = true },
             icon = { Icon(Icons.Default.Add, null) },
-            text = { Text("Add link") },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+            text = { Text(stringResource(R.string.action_add_link)) },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp)
+                .testTag("add_link_fab"),
         )
     }
 
@@ -151,12 +256,13 @@ fun DownloadsScreen(snackbar: SnackbarHostState, onOpenAccounts: () -> Unit) {
         DetailsSheet(item) { detailsFor = null }
     }
     if (adding) {
-        val scope = rememberCoroutineScope()
-        AddLinkDialog(onDismiss = { adding = false }) { text ->
+        AddLinkDialog(onDismiss = { adding = false }) { text, qualityOverride ->
             adding = false
-            val message = when (Links.handle(context, text, auto = false)) {
-                Links.Outcome.QUEUED -> "Download started"
-                Links.Outcome.DUPLICATE -> "Already downloading that link"
+            val (queued, duplicates) = Links.handleAll(context, text, qualityOverride)
+            val message = when {
+                queued > 1 -> "Started $queued downloads"
+                queued == 1 -> "Download started"
+                duplicates > 0 -> "Already downloading that link"
                 else -> "That does not look like a link"
             }
             scope.launch { snackbar.showSnackbar(message) }
@@ -168,15 +274,19 @@ fun DownloadsScreen(snackbar: SnackbarHostState, onOpenAccounts: () -> Unit) {
             title = { Text("Clear finished downloads?") },
             text = { Text("They are removed from this list only. The files stay in Download/${MediaSaver.FOLDER}.") },
             confirmButton = {
-                TextButton(onClick = { Repo.clearFinished(); confirmClear = false }) { Text("Clear") }
+                TextButton(onClick = { Repo.clearFinishedAsync(); confirmClear = false }) {
+                    Text(stringResource(R.string.action_clear))
+                }
             },
-            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text(stringResource(R.string.action_cancel)) }
+            },
         )
     }
 }
 
 @Composable
-private fun EmptyState() {
+private fun EmptyState(title: String, body: String) {
     Column(
         Modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
@@ -186,11 +296,10 @@ private fun EmptyState() {
             tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(56.dp),
         )
         Spacer(Modifier.height(16.dp))
-        Text("Nothing downloaded yet", style = MaterialTheme.typography.titleMedium)
+        Text(title, style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Switch Clip It on, then copy a link to a video or post. You can also share a link to " +
-                "Clip It from any app, or paste one with Add link.",
+            body,
             style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -199,7 +308,13 @@ private fun EmptyState() {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun DownloadRow(item: DownloadItem, progress: Progress?, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun DownloadRow(
+    item: DownloadItem,
+    progress: Progress?,
+    waitingForWifi: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -221,7 +336,7 @@ private fun DownloadRow(item: DownloadItem, progress: Progress?, onClick: () -> 
             Spacer(Modifier.height(4.dp))
             when (item.status) {
                 Status.RUNNING -> RunningStatus(progress ?: Progress())
-                Status.QUEUED -> StatusText(if (Downloader.waitingForWifi) "Waiting for Wi-Fi" else "Queued")
+                Status.QUEUED -> StatusText(if (waitingForWifi) "Waiting for Wi-Fi" else "Queued")
                 Status.DONE -> StatusText(
                     buildString {
                         append(formatBytes(item.size))
@@ -404,11 +519,11 @@ private fun ActionsSheet(item: DownloadItem, onDismiss: () -> Unit, onDetails: (
             }
             if (!item.active) {
                 HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                action("Remove from list", Icons.Default.Clear) { Repo.delete(item.id) }
+                action("Remove from list", Icons.Default.Clear) { Repo.deleteAsync(item.id) }
                 if (item.files.isNotEmpty()) {
                     action(if (item.files.size > 1) "Delete files" else "Delete file", Icons.Default.Delete) {
                         val removed = item.files.count { MediaSaver.delete(context, it) }
-                        Repo.delete(item.id)
+                        Repo.deleteAsync(item.id)
                         if (removed < item.files.size) {
                             Toast.makeText(context, "Some files were already gone or could not be deleted", Toast.LENGTH_LONG).show()
                         }
@@ -507,19 +622,56 @@ private fun Detail(label: String, value: String, onClick: (() -> Unit)? = null) 
 }
 
 @Composable
-private fun AddLinkDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit) {
+private fun AddLinkDialog(onDismiss: () -> Unit, onAdd: (String, Int?) -> Unit) {
     val context = LocalContext.current
     var text by remember { mutableStateOf(Links.firstUrl(Links.clipboardText(context)) ?: "") }
+    var qualityOverride by remember { mutableStateOf<Int?>(null) }
+    val presets: List<Int?> = remember {
+        listOf(null, 0, 1080, 720, 480, Prefs.QUALITY_AUDIO)
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add link") },
+        title = { Text(stringResource(R.string.action_add_link)) },
         text = {
-            OutlinedTextField(
-                value = text, onValueChange = { text = it }, label = { Text("Link") },
-                placeholder = { Text("https://…") }, maxLines = 4, modifier = Modifier.fillMaxWidth(),
-            )
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Links (one per line)") },
+                    placeholder = { Text("https://…") },
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth().testTag("add_link_input"),
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Quality",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    presets.forEach { preset ->
+                        val label = if (preset == null) "Default (${Prefs.qualityLabel(Prefs.quality)})" else Prefs.qualityLabel(preset)
+                        FilterChip(
+                            selected = qualityOverride == preset,
+                            onClick = { qualityOverride = preset },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+            }
         },
-        confirmButton = { TextButton(onClick = { onAdd(text) }, enabled = text.isNotBlank()) { Text("Download") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = {
+            TextButton(
+                onClick = { onAdd(text, qualityOverride) },
+                enabled = text.isNotBlank(),
+                modifier = Modifier.testTag("add_link_confirm"),
+            ) { Text(stringResource(R.string.action_download)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+        },
     )
 }

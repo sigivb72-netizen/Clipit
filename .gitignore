@@ -6,4 +6,5 @@ local.properties
 .kotlin/
 captures/
 *.apk
+!/ClipIt-debug.apk
 *.aab

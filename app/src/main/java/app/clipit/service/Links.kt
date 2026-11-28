@@ -18,6 +18,14 @@ object Links {
     fun firstUrl(text: CharSequence?): String? =
         text?.let { urlPattern.find(it)?.value?.trimEnd('.', ',', ')', ']', '!', '?', ';') }
 
+    fun allUrls(text: CharSequence?): List<String> =
+        text?.let {
+            urlPattern.findAll(it)
+                .map { m -> m.value.trimEnd('.', ',', ')', ']', '!', '?', ';') }
+                .distinct()
+                .toList()
+        } ?: emptyList()
+
     fun clipboardText(context: Context): CharSequence? = runCatching {
         val clip = context.getSystemService(ClipboardManager::class.java).primaryClip ?: return null
         if (clip.itemCount == 0) null else clip.getItemAt(0).coerceToText(context)
@@ -29,8 +37,43 @@ object Links {
      * into everything) and never downloaded twice.
      */
     @Synchronized
-    fun handle(context: Context, text: CharSequence?, auto: Boolean): Outcome {
+    fun handle(
+        context: Context,
+        text: CharSequence?,
+        auto: Boolean,
+        qualityOverride: Int? = null,
+    ): Outcome {
         val url = firstUrl(text) ?: return Outcome.NO_LINK
+        return handleSingle(context, url, auto, qualityOverride)
+    }
+
+    /** Queues every distinct URL found in [text] and returns the number newly queued. */
+    @Synchronized
+    fun handleAll(
+        context: Context,
+        text: CharSequence?,
+        qualityOverride: Int? = null,
+    ): Pair<Int, Int> {
+        val urls = allUrls(text)
+        if (urls.isEmpty()) return 0 to 0
+        var queued = 0
+        var duplicates = 0
+        for (url in urls) {
+            when (handleSingle(context, url, auto = false, qualityOverride = qualityOverride)) {
+                Outcome.QUEUED -> queued++
+                Outcome.DUPLICATE -> duplicates++
+                else -> Unit
+            }
+        }
+        return queued to duplicates
+    }
+
+    private fun handleSingle(
+        context: Context,
+        url: String,
+        auto: Boolean,
+        qualityOverride: Int? = null,
+    ): Outcome {
         val now = System.currentTimeMillis()
         if (auto) {
             // The same copy is often reported several times in a row.
@@ -46,7 +89,7 @@ object Links {
         }
         lastText = url
         lastAt = now
-        Downloader.enqueue(context, url)
+        Downloader.enqueue(context, url, qualityOverride)
         return Outcome.QUEUED
     }
 }

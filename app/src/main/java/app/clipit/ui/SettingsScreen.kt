@@ -9,13 +9,16 @@ import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
@@ -41,12 +44,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import app.clipit.R
 import app.clipit.data.Prefs
 import app.clipit.engine.Engine
 import app.clipit.service.ClipAccessibilityService
 import app.clipit.service.ClipService
+import app.clipit.service.Downloader
 import app.clipit.service.MediaSaver
 import app.clipit.service.WatchTileService
 import kotlinx.coroutines.Dispatchers
@@ -68,122 +73,135 @@ fun SettingsScreen(resumes: Int) {
     }
 
     // `tick` is read so every switch below reflects the stored value.
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        Section("Automatic downloads")
-        SwitchRow(
-            "Watch for copied links", "The same switch as the quick settings tile. Off means nothing runs in the background.",
-            Prefs.watching.also { tick },
-        ) { ClipService.setWatching(context, it) }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier.widthIn(max = 720.dp).fillMaxWidth()
+                .verticalScroll(rememberScrollState()).padding(bottom = 24.dp)
+        ) {
+            Section("Automatic downloads")
+            SwitchRow(
+                "Watch for copied links", "The same switch as the quick settings tile. Off means nothing runs in the background.",
+                Prefs.watching.also { tick },
+                modifier = Modifier.testTag("settings_watch_switch"),
+            ) { ClipService.setWatching(context, it) }
 
-        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Column(Modifier.padding(16.dp)) {
-                Text(
-                    if (instant) "Instant grab is on" else "Instant grab is off",
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    if (instant) {
-                        "Copying a link in another app starts the download by itself."
-                    } else {
-                        "Android only lets an app read the clipboard while it is on screen. To start " +
-                            "downloads the moment you copy, allow Clip It as an accessibility service. " +
-                            "Without it, copy the link and then tap \"Grab copied link\" in the " +
-                            "notification or quick settings, or share the link to Clip It."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                if (!instant) {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        if (instant) "Instant grab is on" else "Instant grab is off",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "If the switch there is greyed out: open App info for Clip It, tap the three dots " +
-                            "and choose \"Allow restricted settings\". Android asks this of apps installed from a file.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        if (instant) {
+                            "Copying a link in another app starts the download by itself."
+                        } else {
+                            "Android only lets an app read the clipboard while it is on screen. To start " +
+                                "downloads the moment you copy, allow Clip It as an accessibility service. " +
+                                "Without it, copy the link and then tap \"Grab copied link\" in the " +
+                                "notification or quick settings, or share the link to Clip It."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
                     )
-                }
-                Spacer(Modifier.height(8.dp))
-                Row {
-                    OutlinedButton(onClick = {
-                        runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                    }) { Text(if (instant) "Accessibility settings" else "Turn on") }
                     if (!instant) {
-                        Spacer(Modifier.width(8.dp))
-                        TextButton(onClick = {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
-                                )
-                            }
-                        }) { Text("App info") }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "If the switch there is greyed out: open App info for Clip It, tap the three dots " +
+                                "and choose \"Allow restricted settings\". Android asks this of apps installed from a file.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row {
+                        OutlinedButton(onClick = {
+                            runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        }) { Text(if (instant) "Accessibility settings" else "Turn on") }
+                        if (!instant) {
+                            Spacer(Modifier.width(8.dp))
+                            TextButton(onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                                    )
+                                }
+                            }) { Text("App info") }
+                        }
                     }
                 }
             }
-        }
 
-        if (Build.VERSION.SDK_INT >= 33) {
+            if (Build.VERSION.SDK_INT >= 33) {
+                ListItem(
+                    headlineContent = { Text("Add the quick settings tile") },
+                    supportingContent = { Text("Puts the Clip It switch next to torch and aeroplane mode") },
+                    modifier = Modifier.clickable {
+                        context.getSystemService(StatusBarManager::class.java).requestAddTileService(
+                            ComponentName(context, WatchTileService::class.java), "Clip It",
+                            Icon.createWithResource(context, R.drawable.ic_clip), context.mainExecutor,
+                        ) { }
+                    },
+                )
+            }
+            SwitchRow(
+                "Grab every copied link", "Off: only links from known video and social sites start by themselves.",
+                Prefs.allLinks,
+            ) { Prefs.allLinks = it }
+            SwitchRow("Resume after restart", "Keep watching after the phone reboots, if it was on.", Prefs.startOnBoot) {
+                Prefs.startOnBoot = it
+            }
+
+            Section("Downloads")
+            ChoiceRow(
+                "Video quality", "Applies to every site, for both gallery-dl and yt-dlp. A smaller version is used when this one does not exist.",
+                Prefs.QUALITIES, Prefs.quality, Prefs::qualityLabel,
+            ) { Prefs.quality = it }
+            SwitchRow(
+                "Wi-Fi only", "Hold downloads while on mobile data.", Prefs.wifiOnly,
+                modifier = Modifier.testTag("settings_wifi_switch"),
+            ) {
+                Prefs.wifiOnly = it
+                ClipService.start(context)
+            }
+            ChoiceRow("Downloads at once", null, listOf(1, 2, 3, 4), Prefs.parallel, { it.toString() }) {
+                Prefs.parallel = it
+                Downloader.pump(context)
+            }
+            ChoiceRow(
+                "Files per link", "A link to a profile or playlist stops after this many.",
+                listOf(1, 5, 10, 25, 50, 100), Prefs.maxItems, { it.toString() },
+            ) { Prefs.maxItems = it }
             ListItem(
-                headlineContent = { Text("Add the quick settings tile") },
-                supportingContent = { Text("Puts the Clip It switch next to torch and aeroplane mode") },
-                modifier = Modifier.clickable {
-                    context.getSystemService(StatusBarManager::class.java).requestAddTileService(
-                        ComponentName(context, WatchTileService::class.java), "Clip It",
-                        Icon.createWithResource(context, R.drawable.ic_clip), context.mainExecutor,
-                    ) { }
+                headlineContent = { Text("Save location") },
+                supportingContent = { Text("Download/${MediaSaver.FOLDER}") },
+            )
+
+            Section("Download engines")
+            ListItem(
+                headlineContent = { Text(Prefs.engineVersions ?: "Checking versions…") },
+                supportingContent = {
+                    Text(updateResult ?: "Sites change often. Update when downloads from a site stop working.")
                 },
             )
-        }
-        SwitchRow(
-            "Grab every copied link", "Off: only links from known video and social sites start by themselves.",
-            Prefs.allLinks,
-        ) { Prefs.allLinks = it }
-        SwitchRow("Resume after restart", "Keep watching after the phone reboots, if it was on.", Prefs.startOnBoot) {
-            Prefs.startOnBoot = it
-        }
-
-        Section("Downloads")
-        ChoiceRow(
-            "Video quality", "Applies to every site, for both gallery-dl and yt-dlp. A smaller version is used when this one does not exist.",
-            Prefs.QUALITIES, Prefs.quality, Prefs::qualityLabel,
-        ) { Prefs.quality = it }
-        SwitchRow("Wi-Fi only", "Hold downloads while on mobile data.", Prefs.wifiOnly) {
-            Prefs.wifiOnly = it
-            ClipService.start(context)
-        }
-        ChoiceRow("Downloads at once", null, listOf(1, 2, 3, 4), Prefs.parallel, { it.toString() }) { Prefs.parallel = it }
-        ChoiceRow(
-            "Files per link", "A link to a profile or playlist stops after this many.",
-            listOf(1, 5, 10, 25, 50, 100), Prefs.maxItems, { it.toString() },
-        ) { Prefs.maxItems = it }
-        ListItem(
-            headlineContent = { Text("Save location") },
-            supportingContent = { Text("Download/${MediaSaver.FOLDER}") },
-        )
-
-        Section("Download engines")
-        ListItem(
-            headlineContent = { Text(Prefs.engineVersions ?: "Checking versions…") },
-            supportingContent = {
-                Text(updateResult ?: "Sites change often. Update when downloads from a site stop working.")
-            },
-        )
-        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(
-                enabled = !updating,
-                onClick = {
-                    updating = true
-                    updateResult = null
-                    scope.launch {
-                        updateResult = withContext(Dispatchers.IO) {
-                            runCatching { Engine.update(context) }.getOrElse { "Update failed: ${it.message}" }
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    enabled = !updating,
+                    modifier = Modifier.testTag("settings_update_button"),
+                    onClick = {
+                        updating = true
+                        updateResult = null
+                        scope.launch {
+                            updateResult = withContext(Dispatchers.IO) {
+                                runCatching { Engine.update(context) }.getOrElse { "Update failed: ${it.message}" }
+                            }
+                            updating = false
+                            Toast.makeText(context, "Engine update finished", Toast.LENGTH_SHORT).show()
                         }
-                        updating = false
-                        Toast.makeText(context, "Engine update finished", Toast.LENGTH_SHORT).show()
-                    }
-                },
-            ) { Text("Update engines") }
-            if (updating) {
-                Spacer(Modifier.width(16.dp))
-                CircularProgressIndicator(Modifier.height(24.dp).width(24.dp), strokeWidth = 2.dp)
+                    },
+                ) { Text("Update engines") }
+                if (updating) {
+                    Spacer(Modifier.width(16.dp))
+                    CircularProgressIndicator(Modifier.height(24.dp).width(24.dp), strokeWidth = 2.dp)
+                }
             }
         }
     }
@@ -198,12 +216,18 @@ private fun Section(title: String) {
 }
 
 @Composable
-private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun SwitchRow(
+    title: String,
+    subtitle: String?,
+    checked: Boolean,
+    modifier: Modifier = Modifier,
+    onChange: (Boolean) -> Unit,
+) {
     ListItem(
         headlineContent = { Text(title) },
         supportingContent = subtitle?.let { { Text(it) } },
         trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
-        modifier = Modifier.clickable { onChange(!checked) },
+        modifier = modifier.clickable { onChange(!checked) },
     )
 }
 

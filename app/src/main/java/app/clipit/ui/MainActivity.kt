@@ -13,13 +13,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Settings
@@ -29,6 +31,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -45,7 +49,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,59 +113,102 @@ private fun Root(tab: String, resumes: Int, onTab: (String) -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     val prefsTick by Prefs.changes.collectAsState()
     val watching = remember(prefsTick) { Prefs.watching }
+    val toggleDesc = stringResource(R.string.watch_toggle_desc)
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        when (tab) {
-                            MainActivity.TAB_ACCOUNTS -> "Accounts"
-                            MainActivity.TAB_SETTINGS -> "Settings"
-                            else -> "Clip It"
-                        }
-                    )
-                },
-                actions = {
-                    Text(if (watching) "On" else "Off", modifier = Modifier.padding(end = 8.dp))
-                    Switch(
-                        checked = watching,
-                        onCheckedChange = { ClipService.setWatching(context, it) },
-                        modifier = Modifier.padding(end = 16.dp),
-                    )
-                },
-            )
-        },
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = tab == MainActivity.TAB_DOWNLOADS,
-                    onClick = { onTab(MainActivity.TAB_DOWNLOADS) },
-                    icon = { Icon(painterResource(R.drawable.ic_download), null) },
-                    label = { Text("Downloads") },
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            when (tab) {
+                                MainActivity.TAB_ACCOUNTS -> stringResource(R.string.tab_accounts)
+                                MainActivity.TAB_SETTINGS -> stringResource(R.string.tab_settings)
+                                else -> stringResource(R.string.app_name)
+                            }
+                        )
+                    },
+                    actions = {
+                        Text(
+                            if (watching) stringResource(R.string.watch_on) else stringResource(R.string.watch_off),
+                            modifier = Modifier.padding(end = 8.dp),
+                        )
+                        Switch(
+                            checked = watching,
+                            onCheckedChange = { ClipService.setWatching(context, it) },
+                            modifier = Modifier
+                                .padding(end = 16.dp)
+                                .testTag("watch_switch")
+                                .semantics { contentDescription = toggleDesc },
+                        )
+                    },
                 )
-                NavigationBarItem(
-                    selected = tab == MainActivity.TAB_ACCOUNTS,
-                    onClick = { onTab(MainActivity.TAB_ACCOUNTS) },
-                    icon = { Icon(Icons.Default.AccountCircle, null) },
-                    label = { Text("Accounts") },
-                )
-                NavigationBarItem(
-                    selected = tab == MainActivity.TAB_SETTINGS,
-                    onClick = { onTab(MainActivity.TAB_SETTINGS) },
-                    icon = { Icon(Icons.Default.Settings, null) },
-                    label = { Text("Settings") },
-                )
-            }
-        },
-        snackbarHost = { SnackbarHost(snackbar) },
-    ) { padding ->
-        CrashReport()
-        Box(Modifier.padding(padding).fillMaxSize()) {
-            when (tab) {
-                MainActivity.TAB_ACCOUNTS -> AccountsScreen(resumes)
-                MainActivity.TAB_SETTINGS -> SettingsScreen(resumes)
-                else -> DownloadsScreen(snackbar, onOpenAccounts = { onTab(MainActivity.TAB_ACCOUNTS) })
+            },
+            bottomBar = {
+                if (!useRail) {
+                    NavigationBar {
+                        NavigationBarItem(
+                            selected = tab == MainActivity.TAB_DOWNLOADS,
+                            onClick = { onTab(MainActivity.TAB_DOWNLOADS) },
+                            icon = { Icon(painterResource(R.drawable.ic_download), null) },
+                            label = { Text(stringResource(R.string.tab_downloads)) },
+                            modifier = Modifier.testTag("nav_downloads"),
+                        )
+                        NavigationBarItem(
+                            selected = tab == MainActivity.TAB_ACCOUNTS,
+                            onClick = { onTab(MainActivity.TAB_ACCOUNTS) },
+                            icon = { Icon(Icons.Default.AccountCircle, null) },
+                            label = { Text(stringResource(R.string.tab_accounts)) },
+                            modifier = Modifier.testTag("nav_accounts"),
+                        )
+                        NavigationBarItem(
+                            selected = tab == MainActivity.TAB_SETTINGS,
+                            onClick = { onTab(MainActivity.TAB_SETTINGS) },
+                            icon = { Icon(Icons.Default.Settings, null) },
+                            label = { Text(stringResource(R.string.tab_settings)) },
+                            modifier = Modifier.testTag("nav_settings"),
+                        )
+                    }
+                }
+            },
+            snackbarHost = { SnackbarHost(snackbar) },
+        ) { padding ->
+            CrashReport()
+            Row(Modifier.padding(padding).fillMaxSize()) {
+                if (useRail) {
+                    NavigationRail(Modifier.fillMaxHeight()) {
+                        NavigationRailItem(
+                            selected = tab == MainActivity.TAB_DOWNLOADS,
+                            onClick = { onTab(MainActivity.TAB_DOWNLOADS) },
+                            icon = { Icon(painterResource(R.drawable.ic_download), null) },
+                            label = { Text(stringResource(R.string.tab_downloads)) },
+                            modifier = Modifier.testTag("nav_downloads"),
+                        )
+                        NavigationRailItem(
+                            selected = tab == MainActivity.TAB_ACCOUNTS,
+                            onClick = { onTab(MainActivity.TAB_ACCOUNTS) },
+                            icon = { Icon(Icons.Default.AccountCircle, null) },
+                            label = { Text(stringResource(R.string.tab_accounts)) },
+                            modifier = Modifier.testTag("nav_accounts"),
+                        )
+                        NavigationRailItem(
+                            selected = tab == MainActivity.TAB_SETTINGS,
+                            onClick = { onTab(MainActivity.TAB_SETTINGS) },
+                            icon = { Icon(Icons.Default.Settings, null) },
+                            label = { Text(stringResource(R.string.tab_settings)) },
+                            modifier = Modifier.testTag("nav_settings"),
+                        )
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    when (tab) {
+                        MainActivity.TAB_ACCOUNTS -> AccountsScreen(resumes)
+                        MainActivity.TAB_SETTINGS -> SettingsScreen(resumes)
+                        else -> DownloadsScreen(snackbar, onOpenAccounts = { onTab(MainActivity.TAB_ACCOUNTS) })
+                    }
+                }
             }
         }
     }

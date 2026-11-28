@@ -65,7 +65,13 @@ object MediaSaver {
                 }
             }
         }
-        return (uri ?: Uri.fromFile(target)) to target.name
+        if (uri != null) return uri to target.name
+        // Never expose a file:// URI (throws FileUriExposedException on Android 7+); copy via MediaStore instead.
+        return runCatching {
+            val contentUri = copyThroughMediaStore(context, target, mime)
+            target.delete()
+            contentUri to target.name
+        }.getOrNull()
     }
 
     private fun uniqueName(dir: File, name: String): File {

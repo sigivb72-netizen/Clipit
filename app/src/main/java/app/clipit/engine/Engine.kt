@@ -102,6 +102,21 @@ object Engine {
     fun run(
         context: Context, job: JSONObject, onProcess: (Process) -> Unit = {}, onEvent: (JSONObject) -> Unit,
     ): Result {
+        val res = runOnce(context, job, onProcess, onEvent)
+        if (res.exitCode != 0 && Prefs.gdlWheel != null) {
+            val logs = res.log.joinToString("\n")
+            if (logs.contains("SyntaxError") || logs.contains("ImportError") || logs.contains("ModuleNotFoundError")) {
+                Prefs.gdlWheel = null
+                paths = null
+                return runOnce(context, job, onProcess, onEvent)
+            }
+        }
+        return res
+    }
+
+    private fun runOnce(
+        context: Context, job: JSONObject, onProcess: (Process) -> Unit, onEvent: (JSONObject) -> Unit,
+    ): Result {
         val p = ensureReady(context)
         job.put("ffmpeg", p.ffmpeg.absolutePath)
         job.put("qjs", p.qjs.absolutePath)
@@ -196,16 +211,56 @@ object Engine {
         return notes.joinToString("\n")
     }
 
+    internal fun isPythonCompatible(pythonVersion: String?, requiresPython: String?): Boolean {
+        if (pythonVersion.isNullOrBlank() || requiresPython.isNullOrBlank()) return true
+        val pyParts = pythonVersion.split('.').mapNotNull { it.takeWhile(Char::isDigit).toIntOrNull() }
+        if (pyParts.isEmpty()) return true
+        fun cmp(a: List<Int>, b: List<Int>): Int {
+            val max = maxOf(a.size, b.size)
+            for (i in 0 until max) {
+                val av = a.getOrElse(i) { 0 }
+                val bv = b.getOrElse(i) { 0 }
+                if (av != bv) return av.compareTo(bv)
+            }
+            return 0
+        }
+        val specs = requiresPython.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        for (spec in specs) {
+            val match = Regex("""^(>=|<=|!=|==|>|<)\s*(\d+(?:\.\d+)*)$""").matchEntire(spec) ?: continue
+            val op = match.groupValues[1]
+            val target = match.groupValues[2].split('.').mapNotNull { it.toIntOrNull() }
+            val c = cmp(pyParts, target)
+            val ok = when (op) {
+                ">=" -> c >= 0
+                "<=" -> c <= 0
+                ">" -> c > 0
+                "<" -> c < 0
+                "==" -> c == 0
+                "!=" -> c != 0
+                else -> true
+            }
+            if (!ok) return false
+        }
+        return true
+    }
+
     private fun updateGalleryDl(context: Context): String {
-        val current = versions(context)["gallery-dl"]
+        val currentVersions = versions(context)
+        val current = currentVersions["gallery-dl"]
+        val pyVersion = currentVersions["python"]
         val info = JSONObject(fetch("https://pypi.org/pypi/gallery-dl/json").decodeToString())
-        val latest = info.getJSONObject("info").getString("version")
+        val pkgInfo = info.getJSONObject("info")
+        val latest = pkgInfo.getString("version")
         if (latest == current) return "gallery-dl already current"
         val files = info.getJSONArray("urls")
         for (i in 0 until files.length()) {
             val file = files.getJSONObject(i)
             val name = file.getString("filename")
             if (!name.endsWith("-py3-none-any.whl")) continue
+            val requiresPy = file.optString("requires_python").ifBlank { pkgInfo.optString("requires_python") }
+            if (!isPythonCompatible(pyVersion, requiresPy)) {
+                return "gallery-dl $latest requires Python $requiresPy (bundled: ${pyVersion ?: "unknown"})"
+            }
             val bytes = fetch(file.getString("url"))
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
             check(digest == file.getJSONObject("digests").getString("sha256")) { "checksum mismatch" }

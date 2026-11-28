@@ -73,7 +73,9 @@ object Repo {
 
     val progress = MutableStateFlow<Map<Long, Progress>>(emptyMap())
 
+    @Synchronized
     fun init(context: Context) {
+        if (::db.isInitialized && db.isOpen) return
         db = Helper(context.applicationContext).writableDatabase
         // Anything still marked running belonged to a process that has died.
         db.execSQL("UPDATE downloads SET status=${Status.QUEUED} WHERE status=${Status.RUNNING}")
@@ -106,8 +108,9 @@ object Repo {
         io.execute { state.value = query(null, null) }
     }
 
+    @Synchronized
     private fun query(where: String?, args: Array<String>?): List<DownloadItem> =
-        db.query("downloads", null, where, args, null, null, "id DESC", "500").use { c ->
+        db.query("downloads", null, where, args, null, null, "id DESC", "1000").use { c ->
             val out = ArrayList<DownloadItem>(c.count)
             while (c.moveToNext()) out += read(c)
             out
@@ -144,6 +147,7 @@ object Repo {
         }
     }.toString()
 
+    @Synchronized
     fun insert(url: String, quality: Int): Long {
         val id = db.insert("downloads", null, ContentValues().apply {
             put("url", url)
@@ -155,19 +159,49 @@ object Repo {
         return id
     }
 
+    @Synchronized
     fun update(id: Long, block: ContentValues.() -> Unit) {
         db.update("downloads", ContentValues().apply(block), "id=?", arrayOf(id.toString()))
         refresh()
     }
 
+    @Synchronized
     fun delete(id: Long) {
         db.delete("downloads", "id=?", arrayOf(id.toString()))
         refresh()
     }
 
+    fun deleteAsync(id: Long) {
+        io.execute { delete(id) }
+    }
+
+    @Synchronized
     fun clearFinished() {
         db.delete("downloads", "status NOT IN (${Status.QUEUED},${Status.RUNNING})", null)
         refresh()
+    }
+
+    fun clearFinishedAsync() {
+        io.execute { clearFinished() }
+    }
+
+    @Synchronized
+    fun retryFailed(quality: Int): List<Long> {
+        val ids = query("status=${Status.FAILED}", null).map { it.id }
+        if (ids.isEmpty()) return emptyList()
+        db.update(
+            "downloads",
+            ContentValues().apply {
+                put("status", Status.QUEUED)
+                put("quality", quality)
+                putNull("error")
+                putNull("error_code")
+            },
+            "status=${Status.FAILED}",
+            null,
+        )
+        refresh()
+        return ids
     }
 
     fun get(id: Long): DownloadItem? = query("id=?", arrayOf(id.toString())).firstOrNull()

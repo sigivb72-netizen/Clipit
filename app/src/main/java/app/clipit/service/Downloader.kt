@@ -34,13 +34,13 @@ object Downloader {
     /** Number of downloads currently running. */
     val active: StateFlow<Int> = activeCount
 
-    /** True while queued items are held back for Wi-Fi. */
-    @Volatile
-    var waitingForWifi = false
-        private set
+    private val _waitingForWifi = MutableStateFlow(false)
 
-    fun enqueue(context: Context, url: String): Long {
-        val id = Repo.insert(url, Prefs.quality)
+    /** True while queued items are held back for Wi-Fi. */
+    val waitingForWifi: StateFlow<Boolean> = _waitingForWifi
+
+    fun enqueue(context: Context, url: String, qualityOverride: Int? = null): Long {
+        val id = Repo.insert(url, qualityOverride ?: Prefs.quality)
         ClipService.start(context)
         return id
     }
@@ -56,6 +56,15 @@ object Downloader {
         }
         Notify.cancel(context, id)
         ClipService.start(context)
+    }
+
+    /** Re-queues every failed download in the history. */
+    fun retryAllFailed(context: Context): Int {
+        val ids = Repo.retryFailed(Prefs.quality)
+        if (ids.isEmpty()) return 0
+        ids.forEach { Notify.cancel(context, it) }
+        ClipService.start(context)
+        return ids.size
     }
 
     fun cancel(context: Context, id: Long) {
@@ -79,8 +88,9 @@ object Downloader {
     fun pump(context: Context) {
         val app = context.applicationContext
         val queued = Repo.queued().filter { !running.containsKey(it.id) }
-        waitingForWifi = queued.isNotEmpty() && !networkAllows(app)
-        if (waitingForWifi) return
+        val waiting = queued.isNotEmpty() && !networkAllows(app)
+        _waitingForWifi.value = waiting
+        if (waiting) return
         for (item in queued) {
             if (running.size >= Prefs.parallel) break
             val run = Running()
@@ -118,6 +128,9 @@ object Downloader {
         work.deleteRecursively()
         work.mkdirs()
 
+        val cookieJar = File(context.filesDir, "cookie_jars/job-$id.txt")
+        val scopedCookies = CookieStore.writeScopedFile(context, item.url, cookieJar)
+
         var current = item
         var files: List<String> = emptyList()
         var engine: String? = null
@@ -132,7 +145,7 @@ object Downloader {
             .put("quality", item.quality)
             .put("max_items", Prefs.maxItems)
             .put("engine", "auto")
-            .put("cookies", CookieStore.mergedFile(context)?.absolutePath ?: JSONObject.NULL)
+            .put("cookies", scopedCookies?.absolutePath ?: JSONObject.NULL)
             .put("credentials", Sites.credentials(context))
 
         val result = try {
@@ -185,6 +198,8 @@ object Downloader {
                 generateSequence(e) { it.cause }.take(4).joinToString(" ← ") { "${it.javaClass.simpleName}: ${it.message}" }
             android.util.Log.e("ClipIt", "engine start failed", e)
             null
+        } finally {
+            cookieJar.delete()
         }
 
         if (run.canceled) {

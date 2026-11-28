@@ -59,30 +59,16 @@ class ClipAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (!Prefs.watching || event.packageName == packageName) return
-        val copied = when (event.eventType) {
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ->
-                event.packageName == "com.android.systemui" &&
-                    event.className?.contains("clipboard", ignoreCase = true) == true
-            AccessibilityEvent.TYPE_VIEW_CLICKED, AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED ->
-                mentionsCopy(event)
-            else -> false
-        }
-        if (!copied) return
+        if (!isCopyEvent(event)) return
         Log.d(TAG, "copy noticed in ${event.packageName}")
         // Give the source app a moment to actually place the text.
         handler.removeCallbacks(readClipboard)
         handler.postDelayed(readClipboard, 350)
     }
 
-    private fun mentionsCopy(event: AccessibilityEvent): Boolean {
-        event.contentDescription?.let { if (COPY_WORDS.containsMatchIn(it)) return true }
-        for (text in event.text) if (text != null && text.length < 80 && COPY_WORDS.containsMatchIn(text)) return true
-        return false
-    }
-
     private fun read() {
         // Works without the probe on the rare occasions we already have focus.
-        Links.clipboardText(this)?.let {
+        Links.clipboardText(this)?.takeIf { it.isNotBlank() }?.let {
             Links.handle(this, it, auto = true)
             return
         }
@@ -92,7 +78,7 @@ class ClipAccessibilityService : AccessibilityService() {
                 super.onWindowFocusChanged(hasWindowFocus)
                 if (!hasWindowFocus) return
                 post {
-                    val text = Links.clipboardText(context)
+                    val text = Links.clipboardText(context)?.takeIf { it.isNotBlank() }
                     Log.d(TAG, "probe focused, clipboard ${if (text == null) "unreadable" else "read"}")
                     handler.removeCallbacks(fallback)
                     removeProbe()
@@ -103,10 +89,12 @@ class ClipAccessibilityService : AccessibilityService() {
         }
         val params = WindowManager.LayoutParams(
             1, 1, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            // Focusable (so the clipboard can be read) but never in the way of touches.
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            // Focusable (so the clipboard can be read) while letting all touches pass through.
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
-        ).apply { gravity = Gravity.TOP or Gravity.START }
+        ).apply { gravity = Gravity.CENTER }
         try {
             getSystemService(WindowManager::class.java).addView(view, params)
             probe = view
@@ -143,13 +131,40 @@ class ClipAccessibilityService : AccessibilityService() {
         private const val TAG = "ClipIt"
         private const val EVENTS = AccessibilityEvent.TYPE_VIEW_CLICKED or
             AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED or
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+            AccessibilityEvent.TYPE_ANNOUNCEMENT
 
         /** "Copy"/"Copied" in the languages Android is most used in. */
         private val COPY_WORDS = Regex(
             "cop(y|ied|iar|iado|ier|ié|ia|iato)|kopi|копи|复制|複製|已复制|コピー|복사|نسخ|कॉपी|sao chép|salin|kopya|zkopírov|skopiow",
             RegexOption.IGNORE_CASE,
         )
+
+        private val CLIPBOARD_WORDS = Regex("clipboard", RegexOption.IGNORE_CASE)
+
+        internal fun isCopyEvent(event: AccessibilityEvent): Boolean {
+            val isSystemUi = event.packageName == "com.android.systemui"
+            return when (event.eventType) {
+                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ->
+                    (isSystemUi && (event.className?.contains("clipboard", ignoreCase = true) == true || mentions(event, CLIPBOARD_WORDS))) ||
+                        mentionsCopy(event)
+                AccessibilityEvent.TYPE_VIEW_CLICKED,
+                AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED,
+                AccessibilityEvent.TYPE_ANNOUNCEMENT ->
+                    mentionsCopy(event) || (isSystemUi && mentions(event, CLIPBOARD_WORDS))
+                else -> false
+            }
+        }
+
+        private fun mentionsCopy(event: AccessibilityEvent): Boolean = mentions(event, COPY_WORDS)
+
+        private fun mentions(event: AccessibilityEvent, pattern: Regex): Boolean {
+            event.contentDescription?.let { if (pattern.containsMatchIn(it)) return true }
+            for (text in event.text) {
+                if (text != null && text.length < 1000 && pattern.containsMatchIn(text)) return true
+            }
+            return false
+        }
 
         @Volatile
         private var instance: WeakReference<ClipAccessibilityService>? = null

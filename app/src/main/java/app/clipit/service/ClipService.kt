@@ -40,7 +40,7 @@ class ClipService : Service() {
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = Downloader.pump(this@ClipService)
         override fun onCapabilitiesChanged(network: Network, caps: android.net.NetworkCapabilities) {
-            if (Downloader.waitingForWifi) Downloader.pump(this@ClipService)
+            if (Downloader.waitingForWifi.value) Downloader.pump(this@ClipService)
         }
     }
 
@@ -74,6 +74,7 @@ class ClipService : Service() {
         if (watching && !listening) clipboard.addPrimaryClipChangedListener(clipListener)
         if (!watching && listening) clipboard.removePrimaryClipChangedListener(clipListener)
         listening = watching
+        ClipAccessibilityService.refresh()
 
         // Keep the CPU awake only for as long as something is downloading.
         if (active > 0 && wakeLock == null) {
@@ -84,7 +85,7 @@ class ClipService : Service() {
             wakeLock = null
         }
 
-        if (!watching && active == 0 && (Downloader.waitingForWifi || Repo.queued().isEmpty())) {
+        if (!watching && active == 0 && (Downloader.waitingForWifi.value || Repo.queued().isEmpty())) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         } else {

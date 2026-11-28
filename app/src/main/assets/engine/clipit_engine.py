@@ -114,9 +114,11 @@ def quality_opts(job):
 
     'res' compares the smaller dimension, so a 720x1280 portrait clip counts
     as 720p. yt-dlp prefers the best format at or below the cap and only goes
-    above it when nothing smaller exists.
+    above it when nothing smaller exists. A negative quality requests audio only.
     """
     quality = int(job.get("quality") or 0)
+    if quality < 0:
+        return "ba/b", ["acodec:aac", "acodec:mp3"]
     sort = ["vcodec:h264", "acodec:aac"]
     if quality > 0:
         sort.insert(0, "res:%d" % quality)
@@ -124,11 +126,11 @@ def quality_opts(job):
 
 
 def ytdl_params(job):
+    quality = int(job.get("quality") or 0)
     fmt, sort = quality_opts(job)
     params = {
         "format": fmt,
         "format_sort": sort,
-        "merge_output_format": "mp4",
         "noplaylist": True,
         "windowsfilenames": True,
         "trim_file_name": 150,
@@ -140,6 +142,14 @@ def ytdl_params(job):
         "quiet": True,
         "color": "never",
     }
+    if quality < 0:
+        params["postprocessors"] = [{
+            "key": "FFmpegExtractAudio",
+            "preferredcodec": "m4a",
+            "preferredquality": "0",
+        }]
+    else:
+        params["merge_output_format"] = "mp4"
     if job.get("ffmpeg"):
         params["ffmpeg_location"] = job["ffmpeg"]
     if job.get("qjs"):
@@ -222,7 +232,8 @@ def run_ytdlp(job):
 
     def pp_hook(d):
         if d.get("status") == "started" and d.get("postprocessor") in (
-                "Merger", "FFmpegMerger", "VideoRemuxer", "FFmpegVideoRemuxer"):
+                "Merger", "FFmpegMerger", "VideoRemuxer", "FFmpegVideoRemuxer",
+                "ExtractAudio", "FFmpegExtractAudio"):
             emit("stage", name="merging")
 
     params = ytdl_params(job)
@@ -235,10 +246,15 @@ def run_ytdlp(job):
     })
     if job.get("cookies"):
         params["cookiefile"] = job["cookies"]
-    for creds in (job.get("credentials") or {}).values():
-        params.setdefault("username", creds.get("username"))
-        params.setdefault("password", creds.get("password"))
-        break
+    host = host_of(job.get("url"))
+    hint = MODULE_HINTS.get(host)
+    squashed = re.sub(r"[^a-z0-9]", "", host)
+    for category, creds in (job.get("credentials") or {}).items():
+        cat = category.lower()
+        if cat == hint or (len(cat) >= 3 and cat in squashed):
+            params["username"] = creds.get("username")
+            params["password"] = creds.get("password")
+            break
 
     sent_meta = False
     try:

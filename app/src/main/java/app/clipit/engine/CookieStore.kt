@@ -16,6 +16,7 @@ object CookieStore {
     private fun dir(context: Context) = File(context.filesDir, "cookies").apply { mkdirs() }
     private fun file(context: Context, id: String) = File(dir(context), "$id.txt")
 
+    @Synchronized
     fun isLoggedIn(context: Context, id: String) = file(context, id).let { it.exists() && it.length() > 0 }
 
     /** Cookies the web view currently holds for [site], by name. */
@@ -45,6 +46,7 @@ object CookieStore {
      * Exports the web view's session for [site]. Returns false, saving nothing,
      * when the cookies that prove a login are missing.
      */
+    @Synchronized
     fun capture(context: Context, site: Site): Boolean {
         if (!sessionPresent(site)) return false
         CookieManager.getInstance().flush()
@@ -66,6 +68,7 @@ object CookieStore {
     }
 
     /** Adds a cookies.txt exported elsewhere. Returns the number of cookies read. */
+    @Synchronized
     fun import(context: Context, uri: Uri): Int {
         val lines = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readLines() }
             ?: return 0
@@ -78,11 +81,12 @@ object CookieStore {
         return cookies.size
     }
 
-    private fun isCookieLine(line: String): Boolean {
+    fun isCookieLine(line: String): Boolean {
         if (line.startsWith("#") && !line.startsWith("#HttpOnly_")) return false
         return line.split('\t').size >= 7
     }
 
+    @Synchronized
     fun logout(context: Context, site: Site?, id: String) {
         file(context, id).delete()
         Sites.setStale(context, id, false)
@@ -101,8 +105,61 @@ object CookieStore {
 
     private fun merged(context: Context) = File(context.filesDir, "cookies-merged.txt")
 
+    @Synchronized
     private fun invalidate(context: Context) {
         merged(context).delete()
+    }
+
+    private fun cookieLineDomain(line: String): String =
+        line.removePrefix("#HttpOnly_").substringBefore('\t').trim().lowercase().trimStart('.')
+
+    private fun domainMatchesHost(cookieDomain: String, hosts: Set<String>): Boolean {
+        if (cookieDomain.isEmpty()) return false
+        return hosts.any { h -> h == cookieDomain || h.endsWith(".$cookieDomain") || cookieDomain.endsWith(".$h") }
+    }
+
+    /**
+     * Writes a domain-scoped Netscape cookies.txt snapshot to [destFile] containing only
+     * cookies matching [targetUrl]'s site/host (so unrelated site sessions are never leaked).
+     * Returns [destFile] if at least one matching cookie line was written, or null otherwise.
+     */
+    @Synchronized
+    fun writeScopedFile(context: Context, targetUrl: String, destFile: File): File? {
+        val targetHost = (runCatching { Uri.parse(targetUrl).host }.getOrNull() ?: "").lowercase().removePrefix("www.")
+        val matchedSite = Sites.forUrl(context, targetUrl)
+        val allowedHosts = buildSet {
+            if (targetHost.isNotEmpty()) add(targetHost)
+            matchedSite?.hosts?.forEach { add(it.lowercase().removePrefix("www.")) }
+            matchedSite?.domains?.forEach { add(it.lowercase().trimStart('.')) }
+        }
+        val sources = ArrayList<File>()
+        if (matchedSite != null) {
+            val siteFile = file(context, matchedSite.id)
+            if (siteFile.exists() && siteFile.length() > 0) sources += siteFile
+        }
+        val importedFile = file(context, IMPORTED)
+        if (importedFile.exists() && importedFile.length() > 0) sources += importedFile
+        if (sources.isEmpty()) return null
+
+        val matchingLines = ArrayList<String>()
+        for (source in sources) {
+            source.forEachLine { line ->
+                if (isCookieLine(line) && (allowedHosts.isEmpty() || domainMatchesHost(cookieLineDomain(line), allowedHosts))) {
+                    matchingLines += line
+                }
+            }
+        }
+        if (matchingLines.isEmpty()) return null
+        destFile.parentFile?.mkdirs()
+        destFile.bufferedWriter().use { out ->
+            out.write(HEADER)
+            out.newLine()
+            for (line in matchingLines) {
+                out.write(line)
+                out.newLine()
+            }
+        }
+        return destFile
     }
 
     /** One cookies.txt covering every logged-in site, or null if there is none. */
